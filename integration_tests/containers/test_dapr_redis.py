@@ -4,7 +4,7 @@ Integration tests for DaprSession with real Dapr sidecar and Redis using testcon
 These tests use Docker containers for both Redis and Dapr, with proper networking.
 Tests are automatically skipped if dependencies (dapr, testcontainers, docker) are not available.
 
-Run with: pytest tests/extensions/memory/test_dapr_redis_integration.py -v
+Run with: make integration-tests-containers
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import urllib.request
 import docker  # type: ignore[import-untyped]
 import pytest
 from docker.errors import DockerException  # type: ignore[import-untyped]
+from openai.types.responses import ResponseOutputItem, ResponseOutputMessage, ResponseOutputText
 
 # Skip tests if dependencies are not available
 pytest.importorskip("dapr")  # Skip tests if Dapr is not installed
@@ -46,10 +47,34 @@ from agents.extensions.memory import (
     DaprSession,
 )
 from agents.testing import ScriptedModel
-from tests.test_responses import get_text_message
 
-# Docker-backed integration tests should stay on the exclusive serial test path.
-pytestmark = [pytest.mark.asyncio, pytest.mark.review_optional, pytest.mark.serial]
+pytestmark = [pytest.mark.asyncio, pytest.mark.containers]
+
+
+def get_text_message(content: str) -> ResponseOutputItem:
+    return ResponseOutputMessage(
+        id="1",
+        type="message",
+        role="assistant",
+        content=[
+            ResponseOutputText(
+                text=content,
+                type="output_text",
+                annotations=[],
+                logprobs=[],
+            )
+        ],
+        status="completed",
+    )
+
+
+def disable_dapr_sdk_health_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the fixture's dynamic-port health checks across supported Dapr SDK versions."""
+    from dapr.clients.health import DaprHealth
+
+    for method_name in ("wait_until_ready", "wait_for_sidecar"):
+        if hasattr(DaprHealth, method_name):
+            monkeypatch.setattr(DaprHealth, method_name, lambda: None)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -226,9 +251,6 @@ spec:
 
     container.stop()
 
-    # Cleanup
-    import shutil
-
     shutil.rmtree(temp_dir, ignore_errors=True)
 
 
@@ -245,10 +267,7 @@ async def test_dapr_redis_integration(dapr_container, monkeypatch):
     dapr_port = dapr_container.get_exposed_port(50001)
     dapr_address = f"{dapr_host}:{dapr_port}"
 
-    # Monkeypatch the Dapr health check since we already verified it in the fixture
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     # Create session using from_address
     session = DaprSession.from_address(
@@ -303,9 +322,7 @@ async def test_dapr_redis_integration(dapr_container, monkeypatch):
 
 async def test_dapr_runner_integration(agent: Agent, dapr_container, monkeypatch):
     """Test DaprSession with agent Runner using real Dapr sidecar."""
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     dapr_host = dapr_container.get_container_host_ip()
     dapr_port = dapr_container.get_exposed_port(50001)
@@ -346,9 +363,7 @@ async def test_dapr_runner_integration(agent: Agent, dapr_container, monkeypatch
 
 async def test_dapr_session_isolation(dapr_container, monkeypatch):
     """Test that different session IDs are isolated with real Dapr."""
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     dapr_host = dapr_container.get_container_host_ip()
     dapr_port = dapr_container.get_exposed_port(50001)
@@ -392,9 +407,7 @@ async def test_dapr_session_isolation(dapr_container, monkeypatch):
 
 async def test_dapr_ttl_functionality(dapr_container, monkeypatch):
     """Test TTL functionality with real Dapr and Redis (if supported by state store)."""
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     dapr_host = dapr_container.get_container_host_ip()
     dapr_port = dapr_container.get_exposed_port(50001)
@@ -431,9 +444,7 @@ async def test_dapr_ttl_functionality(dapr_container, monkeypatch):
 
 async def test_dapr_consistency_levels(dapr_container, monkeypatch):
     """Test different consistency levels with real Dapr."""
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     dapr_host = dapr_container.get_container_host_ip()
     dapr_port = dapr_container.get_exposed_port(50001)
@@ -479,9 +490,7 @@ async def test_dapr_consistency_levels(dapr_container, monkeypatch):
 
 async def test_dapr_unicode_and_special_chars(dapr_container, monkeypatch):
     """Test unicode and special characters with real Dapr and Redis."""
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     dapr_host = dapr_container.get_container_host_ip()
     dapr_port = dapr_container.get_exposed_port(50001)
@@ -525,9 +534,7 @@ async def test_dapr_concurrent_writes_resolution(dapr_container, monkeypatch):
     Concurrent writes from multiple session instances should resolve via
     optimistic concurrency.
     """
-    from dapr.clients.health import DaprHealth
-
-    monkeypatch.setattr(DaprHealth, "wait_until_ready", lambda: None)
+    disable_dapr_sdk_health_check(monkeypatch)
 
     dapr_host = dapr_container.get_container_host_ip()
     dapr_port = dapr_container.get_exposed_port(50001)
